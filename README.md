@@ -7,7 +7,7 @@ Windows-only GitHub Copilot CLI subtitle translation skill.
 Clone directly into the personal Copilot skills directory:
 
 ```powershell
-git clone https://github.com/SSSxCCC/copilot-skills.git "$HOME\.copilot\skills\subtitle-translator"
+git clone https://github.com/SSSxCCC/subtitle-translator.git "$HOME\.copilot\skills\subtitle-translator"
 powershell -ExecutionPolicy Bypass -File "$HOME\.copilot\skills\subtitle-translator\scripts\setup.ps1"
 powershell -ExecutionPolicy Bypass -File "$HOME\.copilot\skills\subtitle-translator\scripts\install_qwen.ps1"
 ```
