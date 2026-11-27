@@ -1,22 +1,22 @@
-# Copilot Skills
+# Subtitle Translator Skill
 
-Personal GitHub Copilot CLI skills maintained for Windows.
+Windows-only GitHub Copilot CLI subtitle translation skill.
 
-## Install or sync
+## Install on another device
 
-Clone this repository, then copy the skill folder into your personal Copilot skills directory:
+Clone directly into the personal Copilot skills directory:
 
 ```powershell
-git clone https://github.com/SSSxCCC/copilot-skills.git
-$destination = Join-Path $HOME ".copilot\skills\subtitle-translator"
-New-Item -ItemType Directory -Force (Split-Path $destination) | Out-Null
-Copy-Item ".\copilot-skills\skills\subtitle-translator" $destination -Recurse -Force
+git clone https://github.com/SSSxCCC/copilot-skills.git "$HOME\.copilot\skills\subtitle-translator"
+powershell -ExecutionPolicy Bypass -File "$HOME\.copilot\skills\subtitle-translator\scripts\setup.ps1"
+powershell -ExecutionPolicy Bypass -File "$HOME\.copilot\skills\subtitle-translator\scripts\install_qwen.ps1"
 ```
 
-To update on another device, pull the repository and repeat the copy command. Install the dependencies and local model by following the skill's `SKILL.md`.
+The cloned folder is the active skill and its Git working tree. To sync later:
 
-## Included skills
+```powershell
+Set-Location "$HOME\.copilot\skills\subtitle-translator"
+git pull
+```
 
-- [`subtitle-translator`](skills/subtitle-translator/SKILL.md) — subtitle OCR, local translation, bilingual output, and QA.
-
-The local Python environments, downloaded model weights, media, and subtitle files are intentionally excluded.
+Local Python environments and downloaded models are intentionally excluded from Git.
