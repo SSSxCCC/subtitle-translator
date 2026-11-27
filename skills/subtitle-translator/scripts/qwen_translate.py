@@ -1,0 +1,269 @@
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pysubs2
+
+
+TAG_PATTERN = re.compile(r"(\{[^}]*\}|\\N|\\n)")
+CORRUPT_PATTERN = re.compile(r"[\ufffd\ue000-\uf8ff]")
+
+
+def reserve_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def request_json(url, payload=None, timeout=30):
+    data = None if payload is None else json.dumps(payload).encode("utf-8")
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "application/json"},
+        method="GET" if payload is None else "POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Local llama-server HTTP {error.code}: {detail}") from error
+
+
+def await_server(base_url, process, timeout):
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while time.monotonic() < deadline:
+        if process and process.poll() is not None:
+            raise RuntimeError(
+                f"llama-server exited early with code {process.returncode}"
+            )
+        try:
+            health = request_json(f"{base_url}/health", timeout=3)
+            if health.get("status") == "ok":
+                return
+        except Exception as error:
+            last_error = error
+        time.sleep(2)
+    raise TimeoutError(f"llama-server did not become ready: {last_error}")
+
+
+def encoded_text(text, cue_id):
+    tags = []
+
+    def replace(match):
+        token = f"__SUBTITLE_TAG_{cue_id}_{len(tags)}__"
+        tags.append((token, match.group(0)))
+        return token
+
+    return TAG_PATTERN.sub(replace, text), tags
+
+
+def restore_tags(text, tags):
+    for token, original in tags:
+        if text.count(token) != 1:
+            raise ValueError(f"Model changed or omitted subtitle format token {token}")
+        text = text.replace(token, original)
+    if re.search(r"__SUBTITLE_TAG_\d+_\d+__", text):
+        raise ValueError("Model returned an unknown subtitle format token")
+    return text.strip()
+
+
+def extract_json(content):
+    start = content.find("{")
+    if start < 0:
+        raise ValueError("Model response did not contain a JSON object")
+    value, _ = json.JSONDecoder().raw_decode(content[start:])
+    return value
+
+
+def translate_batch(base_url, source_language, target_language, batch):
+    cues = [{"id": str(index), "text": text} for index, text, _ in batch]
+    target_name = (
+        "natural Simplified Chinese"
+        if target_language.lower() in {"zh", "zh-cn", "zh-hans"}
+        else target_language
+    )
+    style_guidance = (
+        " For Simplified Chinese, translate idioms by meaning, not literally; "
+        "for example, 'I've got your back' means '我会支持你/保护你', and "
+        "'That was close' after a near miss is naturally '好险' or '差点出事'."
+        if target_language.lower() in {"zh", "zh-cn", "zh-hans"}
+        else " Translate idioms by meaning, not word-for-word."
+    )
+    payload = {
+        "model": "qwen3-local",
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    f"Translate subtitle cues from {source_language} into "
+                    f"{target_name}. Use neighboring lines as context. Keep each "
+                    "translation concise, natural, and faithful to the speaker's "
+                    f"intent.{style_guidance} Return only a JSON object with a "
+                    "'translations' array. "
+                    "Each item must contain the exact input id and one translated "
+                    "text. Preserve any __SUBTITLE_TAG_...__ tokens exactly once. "
+                    "Do not add explanations or copy the source text."
+                ),
+            },
+            {
+                "role": "user",
+                "content": json.dumps({"cues": cues}, ensure_ascii=False),
+            },
+        ],
+        "temperature": 0.1,
+        "max_tokens": max(256, len(batch) * 128),
+        "response_format": {"type": "json_object"},
+    }
+    response = request_json(
+        f"{base_url}/v1/chat/completions", payload=payload, timeout=300
+    )
+    content = response["choices"][0]["message"]["content"]
+    result = extract_json(content)
+    translations = result.get("translations")
+    if not isinstance(translations, list) or len(translations) != len(batch):
+        raise ValueError("Model returned a different number of subtitle translations")
+
+    expected_ids = {str(index) for index, _, _ in batch}
+    translated = {}
+    for item in translations:
+        if not isinstance(item, dict) or not {"id", "text"} <= set(item):
+            raise ValueError("Model returned a translation without id/text fields")
+        cue_id = str(item["id"])
+        if cue_id not in expected_ids or cue_id in translated:
+            raise ValueError(f"Model returned an unexpected or duplicate cue id: {cue_id}")
+        text = item["text"]
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError(f"Model returned an empty translation for cue {cue_id}")
+        translated[cue_id] = text.strip()
+    if set(translated) != expected_ids:
+        raise ValueError("Model did not return every requested subtitle cue id")
+
+    return translated
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Translate subtitle cues with a local Qwen GGUF model."
+    )
+    parser.add_argument("input")
+    parser.add_argument("output")
+    parser.add_argument("--source", default="en")
+    parser.add_argument("--target", default="zh")
+    parser.add_argument("--bilingual", action="store_true")
+    parser.add_argument("--encoding", default="utf-8")
+    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--threads", type=int, default=min(os.cpu_count() or 4, 6))
+    parser.add_argument("--model", default=os.environ.get("QWEN3_MODEL"))
+    parser.add_argument("--llama-server", default=os.environ.get("LLAMA_SERVER_PATH"))
+    parser.add_argument("--server-url", default=os.environ.get("LLAMA_SERVER_URL"))
+    parser.add_argument("--startup-timeout", type=int, default=240)
+    args = parser.parse_args()
+
+    if args.batch_size < 1:
+        parser.error("--batch-size must be at least 1")
+    source_path = Path(args.input)
+    output_path = Path(args.output)
+    subtitles = pysubs2.load(str(source_path), encoding=args.encoding)
+    events = [
+        (index, event)
+        for index, event in enumerate(subtitles.events)
+        if not event.is_comment and event.text.strip()
+    ]
+    if not events:
+        raise ValueError("Subtitle file contains no translatable cues")
+
+    server_process = None
+    base_url = args.server_url
+    if not base_url:
+        if not args.model:
+            raise SystemExit(
+                "Set QWEN3_MODEL or pass --model with the GGUF model path."
+            )
+        server_executable = args.llama_server or shutil.which("llama-server")
+        if not server_executable or not Path(server_executable).is_file():
+            raise SystemExit(
+                "Set LLAMA_SERVER_PATH or pass --llama-server with llama-server."
+            )
+        port = reserve_port()
+        base_url = f"http://127.0.0.1:{port}"
+        server_process = subprocess.Popen(
+            [
+                server_executable,
+                "--model",
+                str(Path(args.model).resolve()),
+                "--threads",
+                str(args.threads),
+                "--ctx-size",
+                "8192",
+                "--n-gpu-layers",
+                "0",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--reasoning",
+                "off",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    try:
+        await_server(base_url.rstrip("/"), server_process, args.startup_timeout)
+        base_url = base_url.rstrip("/")
+        translated = {}
+        for offset in range(0, len(events), args.batch_size):
+            batch_events = events[offset : offset + args.batch_size]
+            batch = []
+            tags_by_id = {}
+            for index, (event_index, event) in enumerate(batch_events):
+                cue_id = str(event_index + 1)
+                safe_text, tags = encoded_text(event.text, cue_id)
+                batch.append((cue_id, safe_text, event))
+                tags_by_id[cue_id] = tags
+
+            results = translate_batch(
+                base_url, args.source, args.target, batch
+            )
+            for cue_id, text in results.items():
+                restored = restore_tags(text, tags_by_id[cue_id])
+                if CORRUPT_PATTERN.search(restored):
+                    raise ValueError(
+                        f"Model returned a replacement/private-use glyph in cue {cue_id}"
+                    )
+                translated[int(cue_id)] = restored
+
+        for event_index, event in events:
+            target_text = translated[event_index + 1]
+            if args.bilingual:
+                event.text = f"{target_text}\\N{event.text}"
+            else:
+                event.text = target_text
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        subtitles.save(str(output_path), encoding=args.encoding)
+        print(output_path)
+    finally:
+        if server_process:
+            server_process.terminate()
+            try:
+                server_process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server_process.kill()
+                server_process.wait()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,6 @@
+argostranslate>=1.9.6
+pysrt>=1.1.2
+pysubs2>=1.8.0
+numpy==1.26.4
+spacy>=3.7,<4
+huggingface-hub>=0.25
