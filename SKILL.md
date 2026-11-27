@@ -12,9 +12,10 @@ Use this skill for text subtitle translation and PGS/SUP OCR-to-translation work
 1. Automatically prepare the Windows environment before processing:
    - Resolve the installed skill directory and verify this is Windows with Python available. If Windows or Python is missing, stop and report what is required.
    - Resolve the installed skill directory as `$skillRoot`. If `.venv-ocr\Scripts\python.exe` or `.venv-translate\Scripts\python.exe` under `$skillRoot` is missing, run `& "$skillRoot\scripts\setup.ps1"`.
-   - If `%LOCALAPPDATA%\subtitle-translator\qwen3\models\Qwen3-4B-Q4_K_M.gguf` or `%LOCALAPPDATA%\subtitle-translator\qwen3\llama.cpp\llama-server.exe` is missing, tell the user that first-time setup downloads the roughly 2.5 GB model, then run `& "$skillRoot\scripts\install_qwen.ps1"` and wait for it to finish.
-   - For Qwen translation, pass these paths explicitly to avoid relying on environment-variable refresh in an already-running Copilot process:
-     `--model "$env:LOCALAPPDATA\subtitle-translator\qwen3\models\Qwen3-4B-Q4_K_M.gguf" --llama-server "$env:LOCALAPPDATA\subtitle-translator\qwen3\llama.cpp\llama-server.exe"`
+   - Resolve `QWEN3_MODEL` and `LLAMA_SERVER_PATH` first from the current process environment, then from the Windows User environment. Reuse those files when both paths exist.
+   - If either model or runtime is missing, tell the user what will be downloaded, then run `& "$skillRoot\scripts\install_qwen.ps1"` and wait for it to finish. The installer preserves valid configured paths (including a model on another drive) and downloads only missing components to `%LOCALAPPDATA%`.
+   - For Qwen translation, pass the resolved model and server paths explicitly to avoid relying on environment-variable refresh in an already-running Copilot process:
+     `--model "$modelPath" --llama-server "$serverPath"`
    - Do not repeat setup when the environments and model already exist.
 
 2. Inspect the input:

@@ -6,19 +6,33 @@ if (-not (Test-Path $translationPython)) {
     throw "Run scripts\setup.ps1 before installing Qwen."
 }
 
+$configuredModel = $env:QWEN3_MODEL
+if (-not $configuredModel) {
+    $configuredModel = [Environment]::GetEnvironmentVariable("QWEN3_MODEL", "User")
+}
+$configuredServer = $env:LLAMA_SERVER_PATH
+if (-not $configuredServer) {
+    $configuredServer = [Environment]::GetEnvironmentVariable("LLAMA_SERVER_PATH", "User")
+}
+
 $installDir = Join-Path $env:LOCALAPPDATA "subtitle-translator\qwen3"
 $runtimeDir = Join-Path $installDir "llama.cpp"
 $modelDir = Join-Path $installDir "models"
-$modelPath = Join-Path $modelDir "Qwen3-4B-Q4_K_M.gguf"
-$serverPath = Join-Path $runtimeDir "llama-server.exe"
+$defaultModelPath = Join-Path $modelDir "Qwen3-4B-Q4_K_M.gguf"
+$defaultServerPath = Join-Path $runtimeDir "llama-server.exe"
+$modelPath = if ($configuredModel -and (Test-Path $configuredModel -PathType Leaf)) {
+    $configuredModel
+} else {
+    $defaultModelPath
+}
+$serverPath = if ($configuredServer -and (Test-Path $configuredServer -PathType Leaf)) {
+    $configuredServer
+} else {
+    $defaultServerPath
+}
 New-Item -ItemType Directory -Force -Path $runtimeDir, $modelDir | Out-Null
 
-& $translationPython -m pip install "huggingface-hub>=0.25"
-if ($LASTEXITCODE -ne 0) {
-    throw "Could not install the Hugging Face model downloader."
-}
-
-if (-not (Test-Path $serverPath)) {
+if (-not (Test-Path $serverPath -PathType Leaf)) {
     $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
     $assetArchitecture = if ($architecture -eq "arm64") { "arm64" } else { "x64" }
     $releases = Invoke-RestMethod `
@@ -39,7 +53,12 @@ if (-not (Test-Path $serverPath)) {
     Remove-Item -LiteralPath $archive -Force
 }
 
-if (-not (Test-Path $modelPath)) {
+if (-not (Test-Path $modelPath -PathType Leaf)) {
+    & $translationPython -m pip install "huggingface-hub>=0.25"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not install the Hugging Face model downloader."
+    }
+
     & $translationPython (Join-Path $PSScriptRoot "download_qwen_model.py") $modelDir
     if ($LASTEXITCODE -ne 0) {
         throw "Qwen3-4B model download failed."
