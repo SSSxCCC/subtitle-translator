@@ -1,4 +1,5 @@
 import argparse
+from functools import lru_cache
 import json
 import os
 import re
@@ -235,6 +236,15 @@ def extract_json(content):
     return value
 
 
+@lru_cache(maxsize=1)
+def load_translation_guidance():
+    guidance_path = Path(__file__).resolve().parent.parent / "TRANSLATION_GUIDANCE.md"
+    guidance = guidance_path.read_text(encoding="utf-8").strip()
+    if not guidance:
+        raise ValueError(f"Shared translation guidance is empty: {guidance_path}")
+    return guidance
+
+
 def translate_batch(base_url, source_language, target_language, batch):
     cues = [{"id": str(index), "text": text} for index, text, _ in batch]
     target_name = (
@@ -243,27 +253,8 @@ def translate_batch(base_url, source_language, target_language, batch):
         else target_language
     )
     style_guidance = (
-        " For Simplified Chinese, translate idioms by meaning, not literally; "
-        "for example, 'I've got your back' means '我会支持你/保护你', and "
-        "'That was close' after a near miss is naturally '好险' or '差点出事'. "
-        "Judge capitalization by syntax and context, not as proof that a word is "
-        "a name. In 'Why don't you go grab the Checkers? We can liven things up', "
-        "'Checkers' means the board game and should be '跳棋', not a transliterated "
-        "name. For unfamiliar dishes, identify the food from context and do not "
-        "confuse it with a familiar word based on spelling or sound. In this "
-        "subtitle project's 'Then get shawarma when we're done', 'when we're "
-        "done' means after finishing the current activity, not after eating. "
-        "Translate the full line naturally as '等我们忙完了就去吃烤肉。' "
-        "Here shawarma is a grilled-meat dish or wrap; use the agreed accessible "
-        "rendering '烤肉', not '沙拉' or an unexplained '沙威玛'. "
-        "Translate discourse markers such as sentence-final 'please' by their "
-        "pragmatic function, not mechanically as a detached '请'. For example, "
-        "'Sir, I'm gonna need you to speed up. Please.' is naturally "
-        "'先生，麻烦您快一点，拜托了。'. "
-        "When marketing language describes a person's public image, translate "
-        "'brand' as their image or persona rather than a literal product brand. "
-        "For example, 'Your whole thing is that you're low-key. It's a very "
-        "hard brand to sell.' is naturally '你这人设太低调了，这样可不好推销。'."
+        "\nApply this shared translation and proofreading guidance:\n"
+        f"{load_translation_guidance()}"
         if target_language.lower() in {"zh", "zh-cn", "zh-hans"}
         else " Translate idioms by meaning, not word-for-word."
     )
