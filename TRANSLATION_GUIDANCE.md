@@ -5,9 +5,7 @@ proofreading. Use neighboring dialogue to infer meaning, speaker intent, and
 references. Prefer concise, natural target-language dialogue over word-for-word
 rendering.
 
-- Translate idioms by meaning. For example, “I've got your back” means
-  “我会支持你/保护你”; after a near miss, “That was close” is naturally
-  “好险” or “差点出事”.
+- Translate idioms by their intended meaning and context, not word-for-word.
 - Capitalization alone does not make a word a proper name. Check syntax and
   context, especially after verbs such as “grab,” “get,” “bring,” or “play”.
   In “Why don't you go grab the Checkers? We can liven things up,” Checkers is
@@ -28,6 +26,9 @@ rendering.
   disbelief, impatience, encouragement, or an invitation. In Hawkeye S01E02 at
   00:02:22, “Come on!” is followed by “You're... You're Hawkeye!” and conveys
   excited disbelief, so “不会吧！” is more natural than “来吧”.
+- Translate profanity and intensifiers by their force in context rather than
+  swapping in a swear word mechanically. In “Who the hell are you?”, “hell”
+  intensifies the question; “你到底是谁？” conveys that force naturally.
 - Interpret figurative language in context. When “brand” describes a person's
   public image or persona, translate that sense (such as “人设” or “形象”)
   rather than a product “品牌”. “Your whole thing is that you're low-key.

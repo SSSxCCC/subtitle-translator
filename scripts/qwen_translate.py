@@ -289,7 +289,11 @@ def translate_batch(base_url, source_language, target_language, batch):
     content = response["choices"][0]["message"]["content"]
     result = extract_json(content)
     translations = result.get("translations")
-    if not isinstance(translations, list) or len(translations) != len(batch):
+    if translations is None:
+        translations = result.get("cues")
+    if not isinstance(translations, list):
+        raise ValueError("Model response did not contain a translations or cues array")
+    if len(translations) != len(batch):
         raise ValueError("Model returned a different number of subtitle translations")
 
     expected_ids = {str(index) for index, _, _ in batch}
