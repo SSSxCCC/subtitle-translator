@@ -245,7 +245,15 @@ def translate_batch(base_url, source_language, target_language, batch):
     style_guidance = (
         " For Simplified Chinese, translate idioms by meaning, not literally; "
         "for example, 'I've got your back' means '我会支持你/保护你', and "
-        "'That was close' after a near miss is naturally '好险' or '差点出事'."
+        "'That was close' after a near miss is naturally '好险' or '差点出事'. "
+        "Translate discourse markers such as sentence-final 'please' by their "
+        "pragmatic function, not mechanically as a detached '请'. For example, "
+        "'Sir, I'm gonna need you to speed up. Please.' is naturally "
+        "'先生，麻烦您快一点，拜托了。'. "
+        "When marketing language describes a person's public image, translate "
+        "'brand' as their image or persona rather than a literal product brand. "
+        "For example, 'Your whole thing is that you're low-key. It's a very "
+        "hard brand to sell.' is naturally '你这人设太低调了，这样可不好推销。'."
         if target_language.lower() in {"zh", "zh-cn", "zh-hans"}
         else " Translate idioms by meaning, not word-for-word."
     )
