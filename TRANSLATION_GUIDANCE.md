@@ -23,6 +23,11 @@ rendering.
   function, not mechanically word-for-word. Sentence-final “please” can soften
   a request or express a plea. “Sir, I'm gonna need you to speed up. Please.”
   is naturally “先生，麻烦您快一点，拜托了。”
+- Translate short, polysemous interjections such as “come on” by their
+  conversational function, not with one fixed equivalent. It may express
+  disbelief, impatience, encouragement, or an invitation. In Hawkeye S01E02 at
+  00:02:22, “Come on!” is followed by “You're... You're Hawkeye!” and conveys
+  excited disbelief, so “不会吧！” is more natural than “来吧”.
 - Interpret figurative language in context. When “brand” describes a person's
   public image or persona, translate that sense (such as “人设” or “形象”)
   rather than a product “品牌”. “Your whole thing is that you're low-key.
