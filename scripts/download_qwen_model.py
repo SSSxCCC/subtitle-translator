@@ -10,8 +10,8 @@ def main():
     args = parser.parse_args()
     args.destination.mkdir(parents=True, exist_ok=True)
     model_path = hf_hub_download(
-        repo_id="Qwen/Qwen3-4B-GGUF",
-        filename="Qwen3-4B-Q4_K_M.gguf",
+        repo_id="Qwen/Qwen3-8B-GGUF",
+        filename="Qwen3-8B-Q4_K_M.gguf",
         local_dir=str(args.destination),
     )
     print(model_path)

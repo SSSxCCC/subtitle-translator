@@ -312,7 +312,7 @@ def translate_batch(base_url, source_language, target_language, batch):
 def main():
     skill_dir = Path(__file__).resolve().parent.parent
     asset_dir = skill_dir / "assets"
-    default_model = asset_dir / "models" / "Qwen3-4B-Q4_K_M.gguf"
+    default_model = asset_dir / "models" / "qwen3-8b" / "Qwen3-8B-Q4_K_M.gguf"
     default_cpu_server = (
         asset_dir / "runtimes" / "llama-cpu" / "llama-server.exe"
     )

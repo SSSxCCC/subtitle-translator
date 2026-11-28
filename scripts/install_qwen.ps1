@@ -10,11 +10,11 @@ $assetDir = Join-Path $skillDir "assets"
 $runtimeRoot = Join-Path $assetDir "runtimes"
 $runtimeDir = Join-Path $runtimeRoot "llama-cpu"
 $gpuRuntimeDir = Join-Path $runtimeRoot "llama-cuda"
-$modelDir = Join-Path $assetDir "models"
+$modelDir = Join-Path $assetDir "models\qwen3-8b"
 $cacheDir = Join-Path $skillDir ".cache"
 $pipCacheDir = Join-Path $cacheDir "pip"
 $hfHome = Join-Path $cacheDir "huggingface"
-$defaultModelPath = Join-Path $modelDir "Qwen3-4B-Q4_K_M.gguf"
+$defaultModelPath = Join-Path $modelDir "Qwen3-8B-Q4_K_M.gguf"
 $defaultServerPath = Join-Path $runtimeDir "llama-server.exe"
 $defaultGpuServerPath = Join-Path $gpuRuntimeDir "llama-server.exe"
 $modelPath = $defaultModelPath
@@ -118,7 +118,7 @@ if (-not (Test-Path $modelPath -PathType Leaf)) {
 
     & $translationPython (Join-Path $PSScriptRoot "download_qwen_model.py") $modelDir
     if ($LASTEXITCODE -ne 0) {
-        throw "Qwen3-4B model download failed."
+        throw "Qwen3-8B model download failed."
     }
 }
 
