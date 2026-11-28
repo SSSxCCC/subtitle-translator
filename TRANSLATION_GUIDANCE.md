@@ -6,6 +6,9 @@ references. Prefer concise, natural target-language dialogue over word-for-word
 rendering.
 
 - Translate idioms by their intended meaning and context, not word-for-word.
+  When signing a form before starting an activity, “Let me just sign it, and,
+  uh, we'll get this show on the road” means “我签个名，咱们就开始吧”; “show”
+  does not refer to an actual program.
 - Capitalization alone does not make a word a proper name. Check syntax and
   context, especially after verbs such as “grab,” “get,” “bring,” or “play”.
   In “Why don't you go grab the Checkers? We can liven things up,” Checkers is

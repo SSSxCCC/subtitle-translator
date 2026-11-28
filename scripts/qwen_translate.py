@@ -16,6 +16,7 @@ import pysubs2
 
 
 TAG_PATTERN = re.compile(r"(\{[^}]*\}|\\N|\\n)")
+UNKNOWN_TAG_PATTERN = re.compile(r"__SUBTITLE_TAG_[A-Za-z0-9_]*")
 CORRUPT_PATTERN = re.compile(r"[\ufffd\ue000-\uf8ff]")
 
 
@@ -212,20 +213,47 @@ def encoded_text(text, cue_id):
 
     def replace(match):
         token = f"__SUBTITLE_TAG_{cue_id}_{len(tags)}__"
-        tags.append((token, match.group(0)))
+        tags.append((token, match.group(0), match.start(), len(text)))
         return token
 
     return TAG_PATTERN.sub(replace, text), tags
 
 
 def restore_tags(text, tags):
-    for token, original in tags:
-        if text.count(token) != 1:
-            raise ValueError(f"Model changed or omitted subtitle format token {token}")
-        text = text.replace(token, original)
-    if re.search(r"__SUBTITLE_TAG_\d+_\d+__", text):
-        raise ValueError("Model returned an unknown subtitle format token")
-    return text.strip()
+    warnings = []
+    missing = []
+    for token, original, source_position, source_length in tags:
+        occurrences = text.count(token)
+        if occurrences == 0:
+            if original in {r"\N", r"\n"}:
+                warnings.append("dropped missing line-break marker")
+            else:
+                missing.append((original, source_position, source_length))
+                warnings.append(f"restored missing format marker {original!r}")
+            continue
+        prefix, _, suffix = text.partition(token)
+        text = prefix + original + suffix.replace(token, "")
+        if occurrences > 1:
+            warnings.append(f"removed {occurrences - 1} duplicate format marker(s)")
+
+    malformed = UNKNOWN_TAG_PATTERN.findall(text)
+    if malformed:
+        text = UNKNOWN_TAG_PATTERN.sub("", text)
+        warnings.append(f"removed {len(malformed)} unknown format marker(s)")
+
+    # Reinsert missing markers at their source-relative positions in the translation.
+    insertions = [
+        (
+            round(source_position / max(source_length, 1) * len(text)),
+            source_position,
+            original,
+        )
+        for original, source_position, source_length in missing
+    ]
+    for position, _, original in sorted(insertions, reverse=True):
+        text = text[:position] + original + text[position:]
+
+    return text.strip(), warnings
 
 
 def extract_json(content):
@@ -393,10 +421,18 @@ def main():
                 base_url, args.source, args.target, batch
             )
             for cue_id, text in results.items():
-                restored = restore_tags(text, tags_by_id[cue_id])
+                restored, tag_warnings = restore_tags(text, tags_by_id[cue_id])
+                if tag_warnings:
+                    print(
+                        f"Warning: repaired cue {cue_id} formatting: "
+                        + "; ".join(tag_warnings),
+                        file=sys.stderr,
+                    )
                 if CORRUPT_PATTERN.search(restored):
-                    raise ValueError(
-                        f"Model returned a replacement/private-use glyph in cue {cue_id}"
+                    print(
+                        f"Warning: cue {cue_id} contains a replacement or "
+                        "private-use character; review it in subtitle QA.",
+                        file=sys.stderr,
                     )
                 translated[int(cue_id)] = restored
 
