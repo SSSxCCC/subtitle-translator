@@ -56,3 +56,19 @@ Use this skill for text subtitle translation and PGS/SUP OCR-to-translation work
    - Run QA again. Do not claim the subtitle is clean while findings remain; report unresolved items and preserve the QA report.
 
 For SUP-specific implementation details, limitations, and parallel OCR settings, read `SUP_GUIDE.md`.
+
+8. Full cue-by-cue semantic proofreading (required before delivery):
+   - Compare every translated cue against its source cue; QA findings and spot checks are not a substitute for reviewing the full subtitle.
+   - Check meaning in context, especially idioms, slang, abbreviations, wordplay, negation, speaker intent, names, and OCR-sensitive wording. For example, interpret “B and E” as “breaking and entering,” not as the letters B and E.
+   - Use neighboring cues to resolve context. Keep established names, titles, brands, and acronyms when appropriate; do not mistake them for untranslated ordinary words.
+   - Correct each confirmed translation error in the target-language text while preserving the source text, cue numbering, timestamps, and bilingual order. For OCR/source errors, correct the source separately and regenerate its translation.
+   - Re-read every corrected cue against its source, rerun subtitle QA, and recheck cue counts, timestamps, UTF-8 encoding, and bilingual order.
+   - Do not claim a full review if every cue was not checked. Report any unreviewed sections or unresolved ambiguities clearly.
+
+9. Project-specific terminology and review tracking:
+   - Maintain a temporary glossary for each film or series project, not a universal glossary. A single glossary may cover multiple episodes of the same series when usage is confirmed.
+   - Record the source term, category (name, organization, brand, acronym, idiom, etc.), preferred target rendering or intentional source-language form, and a short context note. Mark uncertain entries as unresolved instead of guessing.
+   - Build the glossary from recurring source terms and QA findings. Check neighboring cues before deciding whether Latin text is a proper name/acronym to retain or ordinary English that needs translation. Record abbreviations with their expansion and contextual translation; for example, “B and E” means “breaking and entering.”
+   - Apply confirmed glossary choices consistently, while allowing context-specific exceptions. Do not treat every QA English-residue warning as an error or dismiss it as a proper name without checking.
+   - Perform the full semantic review in manageable cue ranges. Track completed cue ranges and unresolved items so the review covers every cue without relying on memory or sampling.
+   - Classify each QA finding as a confirmed translation issue, intentional name/brand/acronym, source/OCR issue, or technical issue. Correct confirmed issues, preserve justified terminology exceptions in the project glossary, then rerun QA and report remaining unresolved items.
