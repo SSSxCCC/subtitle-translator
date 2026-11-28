@@ -12,10 +12,12 @@ Use this skill for text subtitle translation and PGS/SUP OCR-to-translation work
 1. Automatically prepare the Windows environment before processing:
    - Resolve the installed skill directory and verify this is Windows with Python available. If Windows or Python is missing, stop and report what is required.
    - Resolve the installed skill directory as `$skillRoot`. If `.venv-ocr\Scripts\python.exe` or `.venv-translate\Scripts\python.exe` under `$skillRoot` is missing, run `& "$skillRoot\scripts\setup.ps1"`.
-   - Resolve `QWEN3_MODEL` and `LLAMA_SERVER_PATH` first from the current process environment, then from the Windows User environment. Reuse those files when both paths exist.
-   - If either model or runtime is missing, tell the user what will be downloaded, then run `& "$skillRoot\scripts\install_qwen.ps1"` and wait for it to finish. The installer preserves valid configured paths (including a model on another drive) and downloads only missing components to `%LOCALAPPDATA%`.
-   - For Qwen translation, pass the resolved model and server paths explicitly to avoid relying on environment-variable refresh in an already-running Copilot process:
-     `--model "$modelPath" --llama-server "$serverPath"`
+   - Keep Python environments in `$skillRoot\.venv-ocr` and `$skillRoot\.venv-translate`; model and runtime assets belong under `$skillRoot\assets`, with pip and Hugging Face caches under `$skillRoot\.cache`.
+   - Set `$modelPath` to `$skillRoot\assets\models\Qwen3-4B-Q4_K_M.gguf`, `$cpuServerPath` to `$skillRoot\assets\runtimes\llama-cpu\llama-server.exe`, and `$gpuServerPath` to `$skillRoot\assets\runtimes\llama-cuda\llama-server.exe` when that GPU runtime exists. Do not reuse model or runtime paths outside the skill directory; the translator defaults to these skill-local paths even when the parent CLI process has stale environment variables.
+   - If the model, CPU runtime, or CUDA runtime is missing, run `& "$skillRoot\scripts\install_qwen.ps1"` and wait for it to finish. The installer detects NVIDIA GPUs through the installed driver; on Windows x64, it downloads the CUDA-enabled llama.cpp runtime into the skill directory when an NVIDIA GPU is present. The packaged runtime includes the CUDA libraries, so the CUDA Toolkit does not need to be installed separately. An NVIDIA driver is still required. Without a detectable NVIDIA GPU, the installer skips the CUDA download and uses the CPU runtime.
+   - For Qwen translation, pass the resolved model and runtime paths explicitly to avoid relying on environment-variable refresh in an already-running Copilot process:
+     `--model "$modelPath" --llama-server "$cpuServerPath"` and, when configured, `--gpu-llama-server "$gpuServerPath"`.
+   - The translator checks that the preferred runtime exposes a CUDA device, uses GPU offload when available, and reports a CPU fallback if the GPU runtime/device is unavailable or GPU startup fails. Never force GPU offload on a CPU-only runtime.
    - Do not repeat setup when the environments and model already exist.
 
 2. Inspect the input:
@@ -32,9 +34,8 @@ Use this skill for text subtitle translation and PGS/SUP OCR-to-translation work
 4. Run the smallest script needed:
    - Setup Windows dependencies if the preflight found them missing: `& "$skillRoot\scripts\setup.ps1"`
    - Install the local Qwen model/runtime if the preflight found them missing: `& "$skillRoot\scripts\install_qwen.ps1"`
-   - Translate text subtitles with local Qwen: `python "$skillRoot\scripts\subtitle_translate.py" INPUT OUTPUT --source en --target zh --backend qwen`
-   - The Qwen backend needs `QWEN3_MODEL` and `LLAMA_SERVER_PATH` set, or pass `--model` and `--llama-server`.
-   - Argos is retained only as an explicit fallback: add `--backend argos`.
+   - Translate text subtitles with local Qwen: `python "$skillRoot\scripts\subtitle_translate.py" INPUT OUTPUT --source en --target zh`
+   - Pass `--model`, `--llama-server` (CPU fallback), and `--gpu-llama-server` (preferred CUDA runtime), or rely on their configured environment variables.
    - OCR a SUP: `python "$skillRoot\scripts\ocr_sup.py" INPUT OUTPUT_OR_DIRECTORY --language en`
    - Translate SUP directly:
      `python "$skillRoot\scripts\translate_sup.py" INPUT OUTPUT_OR_DIRECTORY --source en --target zh`
@@ -46,7 +47,7 @@ Use this skill for text subtitle translation and PGS/SUP OCR-to-translation work
    - Timestamps are unchanged.
    - Output encoding is UTF-8.
    - Bilingual output places target text first and source text second.
-   - If the model or local llama-server is unavailable, report the error rather than silently falling back to another translator.
+   - If GPU inference is unavailable, the same Qwen model may fall back to the configured CPU llama-server and must report that fallback. If both runtimes fail, report the error; never switch to a different translation engine.
 
 7. Final check-and-correction pass (required):
    - Run `python "$skillRoot\scripts\subtitle_qa.py" SOURCE.srt OUTPUT.srt --target TARGET --json OUTPUT.qa.json`.

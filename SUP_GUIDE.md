@@ -8,8 +8,6 @@ Use RapidOCR as the default. Tesseract can be used as an independent cross-check
 
 This Skill currently supports Windows only. Run `scripts/setup.ps1` in PowerShell to create separate OCR and translation virtual environments so NumPy version differences do not interfere.
 
-On the first translation for a language pair, the translation environment downloads and installs the matching Argos model package. Internet access is required for this first-time setup; later translations use the installed offline model.
-
 ## Language Handling
 
 Raw SUP files commonly lack a useful language track name and may report `und`.
@@ -43,18 +41,18 @@ Reduce worker count if memory pressure occurs.
 
 ## Translation
 
-Use the local Qwen backend by default. It sends small adjacent cue batches for context while keeping cue IDs and timestamps outside the model.
+Use local Qwen. It sends adjacent cue batches for context while keeping cue IDs and timestamps outside the model. When a CUDA-enabled runtime and device are available, it offloads inference to the GPU; otherwise it explicitly falls back to CPU.
 
-Install the CPU runtime and Qwen model on Windows:
+Install missing runtimes and the Qwen model on Windows:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\install_qwen.ps1
-python scripts/subtitle_translate.py input.en.srt output.zh.srt --source en --target zh --backend qwen
+python scripts/subtitle_translate.py input.en.srt output.zh.srt --source en --target zh
 ```
 
-The installer stores the model under `%LOCALAPPDATA%\subtitle-translator\qwen3` and sets the user environment variables `QWEN3_MODEL` and `LLAMA_SERVER_PATH`. Open a new terminal after installation.
+The installer stores the model and CPU fallback under the skill's `assets` directory. When the installed NVIDIA driver reports a GPU on Windows x64, it also downloads the CUDA-enabled runtime there; the CUDA libraries are bundled, but the NVIDIA driver is required. Python wheels and Hugging Face cache files go under `.cache`; the OCR models stay within `.venv-ocr`. Runtime environment variables are set to these skill-local paths.
 
-For bilingual output, add `--bilingual`. Argos remains available only with `--backend argos`; its English-Chinese model was found to produce malformed output in local tests and should not be used without QA.
+For bilingual output, add `--bilingual`.
 
 For bilingual subtitles:
 

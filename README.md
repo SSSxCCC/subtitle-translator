@@ -10,7 +10,7 @@ Clone directly into the personal Copilot skills directory:
 git clone https://github.com/SSSxCCC/subtitle-translator.git "$HOME\.copilot\skills\subtitle-translator"
 ```
 
-On first use, the skill checks prerequisites and automatically installs missing dependencies and the local Qwen model. It reuses valid `QWEN3_MODEL` and `LLAMA_SERVER_PATH` user environment paths; otherwise, the first model download is about 2.5 GB and goes under `%LOCALAPPDATA%`. To install everything ahead of time, run `scripts\setup.ps1` and `scripts\install_qwen.ps1` from this folder.
+Python environments, package caches, models, and runtimes are stored inside this skill folder: `.venv-ocr`, `.venv-translate`, `.cache`, and `assets`. Run `scripts\setup.ps1` and `scripts\install_qwen.ps1` from this folder to install dependencies and the model. The installer detects NVIDIA GPUs through the installed driver and downloads a CUDA-enabled llama.cpp runtime to `assets\runtimes\llama-cuda` on Windows x64 when one is present; its CUDA libraries are bundled, but an NVIDIA driver is still required. Translation prefers this GPU runtime and falls back to the CPU runtime at `assets\runtimes\llama-cpu` only when no usable GPU runtime/device is available.
 
 The cloned folder is the active skill and its Git working tree. To sync later:
 

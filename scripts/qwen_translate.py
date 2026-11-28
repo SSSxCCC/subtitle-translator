@@ -5,6 +5,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -55,6 +56,154 @@ def await_server(base_url, process, timeout):
             last_error = error
         time.sleep(2)
     raise TimeoutError(f"llama-server did not become ready: {last_error}")
+
+
+def stop_server(process):
+    if not process:
+        return
+    if process.poll() is None:
+        try:
+            process.terminate()
+        except OSError:
+            if process.poll() is None:
+                raise
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def cuda_devices(executable):
+    try:
+        result = subprocess.run(
+            [str(executable), "--list-devices"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return "", f"could not inspect CUDA devices: {error}"
+
+    output = f"{result.stdout}\n{result.stderr}".strip()
+    devices = [
+        line.strip()
+        for line in output.splitlines()
+        if re.search(r"\bCUDA\d*\s*:", line, re.IGNORECASE)
+    ]
+    if result.returncode != 0:
+        return "", f"--list-devices exited with code {result.returncode}: {output}"
+    if not devices:
+        return "", output or "no CUDA devices reported"
+    return ", ".join(devices), ""
+
+
+def start_server(executable, model, threads, gpu_layers, timeout):
+    port = reserve_port()
+    base_url = f"http://127.0.0.1:{port}"
+    process = subprocess.Popen(
+        [
+            str(executable),
+            "--model",
+            str(Path(model).resolve()),
+            "--threads",
+            str(threads),
+            "--ctx-size",
+            "8192",
+            "--n-gpu-layers",
+            str(gpu_layers),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--reasoning",
+            "off",
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        await_server(base_url, process, timeout)
+    except (OSError, RuntimeError, TimeoutError) as error:
+        stop_server(process)
+        raise RuntimeError(
+            f"llama-server failed to start from {executable}: {error}"
+        ) from error
+    return process, base_url
+
+
+def start_preferred_server(args):
+    gpu_candidates = []
+    for candidate in (
+        args.gpu_llama_server,
+        args.llama_server,
+        shutil.which("llama-server"),
+    ):
+        if candidate and candidate not in gpu_candidates:
+            gpu_candidates.append(candidate)
+
+    diagnostics = []
+    for executable in gpu_candidates:
+        if not Path(executable).is_file():
+            diagnostics.append(f"GPU runtime not found: {executable}")
+            continue
+        devices, detail = cuda_devices(executable)
+        if not devices:
+            diagnostics.append(f"No usable CUDA device in {executable}: {detail}")
+            continue
+        try:
+            process, base_url = start_server(
+                executable,
+                args.model,
+                args.threads,
+                gpu_layers=99,
+                timeout=min(args.startup_timeout, 60),
+            )
+        except (OSError, RuntimeError, TimeoutError) as error:
+            diagnostics.append(f"GPU startup failed for {executable}: {error}")
+            continue
+        print(f"Using GPU inference: {devices}", file=sys.stderr)
+        return process, base_url
+
+    cpu_candidates = []
+    for candidate in (
+        args.llama_server,
+        shutil.which("llama-server"),
+        args.gpu_llama_server,
+        *gpu_candidates,
+    ):
+        if candidate and candidate not in cpu_candidates:
+            cpu_candidates.append(candidate)
+
+    cpu_errors = []
+    for executable in cpu_candidates:
+        if not Path(executable).is_file():
+            cpu_errors.append(f"CPU fallback runtime not found: {executable}")
+            continue
+        try:
+            process, base_url = start_server(
+                executable,
+                args.model,
+                args.threads,
+                gpu_layers=0,
+                timeout=args.startup_timeout,
+            )
+        except (OSError, RuntimeError, TimeoutError) as error:
+            cpu_errors.append(str(error))
+            continue
+        reason = "; ".join(diagnostics) if diagnostics else "no CUDA runtime configured"
+        print(
+            f"GPU inference unavailable; using CPU fallback ({reason}).",
+            file=sys.stderr,
+        )
+        return process, base_url
+
+    details = "; ".join(diagnostics + cpu_errors)
+    raise RuntimeError(f"Could not start a GPU or CPU llama-server: {details}")
 
 
 def encoded_text(text, cue_id):
@@ -153,6 +302,15 @@ def translate_batch(base_url, source_language, target_language, batch):
 
 
 def main():
+    skill_dir = Path(__file__).resolve().parent.parent
+    asset_dir = skill_dir / "assets"
+    default_model = asset_dir / "models" / "Qwen3-4B-Q4_K_M.gguf"
+    default_cpu_server = (
+        asset_dir / "runtimes" / "llama-cpu" / "llama-server.exe"
+    )
+    default_gpu_server = (
+        asset_dir / "runtimes" / "llama-cuda" / "llama-server.exe"
+    )
     parser = argparse.ArgumentParser(
         description="Translate subtitle cues with a local Qwen GGUF model."
     )
@@ -164,8 +322,12 @@ def main():
     parser.add_argument("--encoding", default="utf-8")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--threads", type=int, default=min(os.cpu_count() or 4, 6))
-    parser.add_argument("--model", default=os.environ.get("QWEN3_MODEL"))
-    parser.add_argument("--llama-server", default=os.environ.get("LLAMA_SERVER_PATH"))
+    parser.add_argument("--model", default=str(default_model))
+    parser.add_argument("--llama-server", default=str(default_cpu_server))
+    parser.add_argument(
+        "--gpu-llama-server",
+        default=str(default_gpu_server) if default_gpu_server.is_file() else None,
+    )
     parser.add_argument("--server-url", default=os.environ.get("LLAMA_SERVER_URL"))
     parser.add_argument("--startup-timeout", type=int, default=240)
     args = parser.parse_args()
@@ -190,35 +352,15 @@ def main():
             raise SystemExit(
                 "Set QWEN3_MODEL or pass --model with the GGUF model path."
             )
-        server_executable = args.llama_server or shutil.which("llama-server")
-        if not server_executable or not Path(server_executable).is_file():
-            raise SystemExit(
-                "Set LLAMA_SERVER_PATH or pass --llama-server with llama-server."
-            )
-        port = reserve_port()
-        base_url = f"http://127.0.0.1:{port}"
-        server_process = subprocess.Popen(
-            [
-                server_executable,
-                "--model",
-                str(Path(args.model).resolve()),
-                "--threads",
-                str(args.threads),
-                "--ctx-size",
-                "8192",
-                "--n-gpu-layers",
-                "0",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-                "--reasoning",
-                "off",
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        if not args.gpu_llama_server and not args.llama_server:
+            discovered_server = shutil.which("llama-server")
+            if not discovered_server:
+                raise SystemExit(
+                    "Set LLAMA_SERVER_GPU_PATH and/or LLAMA_SERVER_PATH, "
+                    "or pass --gpu-llama-server/--llama-server."
+                )
+            args.llama_server = discovered_server
+        server_process, base_url = start_preferred_server(args)
 
     try:
         await_server(base_url.rstrip("/"), server_process, args.startup_timeout)
@@ -256,13 +398,7 @@ def main():
         subtitles.save(str(output_path), encoding=args.encoding)
         print(output_path)
     finally:
-        if server_process:
-            server_process.terminate()
-            try:
-                server_process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                server_process.kill()
-                server_process.wait()
+        stop_server(server_process)
 
 
 if __name__ == "__main__":

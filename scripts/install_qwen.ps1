@@ -6,51 +6,108 @@ if (-not (Test-Path $translationPython)) {
     throw "Run scripts\setup.ps1 before installing Qwen."
 }
 
-$configuredModel = $env:QWEN3_MODEL
-if (-not $configuredModel) {
-    $configuredModel = [Environment]::GetEnvironmentVariable("QWEN3_MODEL", "User")
-}
-$configuredServer = $env:LLAMA_SERVER_PATH
-if (-not $configuredServer) {
-    $configuredServer = [Environment]::GetEnvironmentVariable("LLAMA_SERVER_PATH", "User")
-}
-
-$installDir = Join-Path $env:LOCALAPPDATA "subtitle-translator\qwen3"
-$runtimeDir = Join-Path $installDir "llama.cpp"
-$modelDir = Join-Path $installDir "models"
+$assetDir = Join-Path $skillDir "assets"
+$runtimeRoot = Join-Path $assetDir "runtimes"
+$runtimeDir = Join-Path $runtimeRoot "llama-cpu"
+$gpuRuntimeDir = Join-Path $runtimeRoot "llama-cuda"
+$modelDir = Join-Path $assetDir "models"
+$cacheDir = Join-Path $skillDir ".cache"
+$pipCacheDir = Join-Path $cacheDir "pip"
+$hfHome = Join-Path $cacheDir "huggingface"
 $defaultModelPath = Join-Path $modelDir "Qwen3-4B-Q4_K_M.gguf"
 $defaultServerPath = Join-Path $runtimeDir "llama-server.exe"
-$modelPath = if ($configuredModel -and (Test-Path $configuredModel -PathType Leaf)) {
-    $configuredModel
+$defaultGpuServerPath = Join-Path $gpuRuntimeDir "llama-server.exe"
+$modelPath = $defaultModelPath
+$serverPath = $defaultServerPath
+$gpuServerPath = if (Test-Path $defaultGpuServerPath -PathType Leaf) {
+    $defaultGpuServerPath
 } else {
-    $defaultModelPath
+    $null
 }
-$serverPath = if ($configuredServer -and (Test-Path $configuredServer -PathType Leaf)) {
-    $configuredServer
-} else {
-    $defaultServerPath
-}
-New-Item -ItemType Directory -Force -Path $runtimeDir, $modelDir | Out-Null
+$env:PIP_CACHE_DIR = $pipCacheDir
+$env:HF_HOME = $hfHome
+New-Item -ItemType Directory -Force -Path $runtimeDir, $gpuRuntimeDir, $modelDir, $pipCacheDir, $hfHome | Out-Null
 
-if (-not (Test-Path $serverPath -PathType Leaf)) {
-    $architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
-    $assetArchitecture = if ($architecture -eq "arm64") { "arm64" } else { "x64" }
+$nvidiaSmi = Get-Command "nvidia-smi.exe" -ErrorAction SilentlyContinue
+$nvidiaSmiPath = if ($nvidiaSmi) {
+    $nvidiaSmi.Source
+} else {
+    Join-Path $env:ProgramFiles "NVIDIA Corporation\NVSMI\nvidia-smi.exe"
+}
+$hasNvidiaGpu = $false
+if (Test-Path $nvidiaSmiPath -PathType Leaf) {
+    try {
+        $gpuNames = @(& $nvidiaSmiPath --query-gpu=name --format=csv,noheader 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $gpuNames.Count -gt 0) {
+            $hasNvidiaGpu = $true
+            Write-Host "Detected NVIDIA GPU: $($gpuNames -join ', ')"
+        } else {
+            Write-Warning "nvidia-smi did not report a usable NVIDIA GPU; CUDA runtime download skipped."
+        }
+    } catch {
+        Write-Warning "Could not query the NVIDIA driver; CUDA runtime download skipped. $($_.Exception.Message)"
+    }
+} else {
+    Write-Host "No NVIDIA driver detected; CUDA runtime download skipped."
+}
+
+$architecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+$assetArchitecture = if ($architecture -eq "arm64") { "arm64" } else { "x64" }
+$needsCpuRuntime = -not (Test-Path $serverPath -PathType Leaf)
+$needsGpuRuntime = $hasNvidiaGpu -and -not (Test-Path $defaultGpuServerPath -PathType Leaf)
+if ($needsGpuRuntime -and $assetArchitecture -ne "x64") {
+    Write-Warning "The official CUDA llama.cpp runtime is only available for Windows x64; CPU fallback will be used."
+    $needsGpuRuntime = $false
+}
+
+if ($needsCpuRuntime -or $needsGpuRuntime) {
     $releases = Invoke-RestMethod `
         -Uri "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=50" `
         -Headers @{ "User-Agent" = "subtitle-translator-skill" }
     $release = $releases |
-        Where-Object { $_.assets.name -contains "llama-$($_.tag_name)-bin-win-cpu-$assetArchitecture.zip" } |
+        Where-Object {
+            $assetNames = @($_.assets | ForEach-Object { $_.name })
+            $cpuAssetName = "llama-$($_.tag_name)-bin-win-cpu-$assetArchitecture.zip"
+            $gpuAssetName = "llama-$($_.tag_name)-bin-win-cuda-12.4-x64.zip"
+            $assetNames -contains $cpuAssetName -and
+                (-not $needsGpuRuntime -or $assetNames -contains $gpuAssetName)
+        } |
         Select-Object -First 1
     if (-not $release) {
+        if ($needsGpuRuntime) {
+            throw "No official llama.cpp CPU and CUDA 12.4 release was found for Windows $assetArchitecture."
+        }
         throw "No official llama.cpp CPU release was found for Windows $assetArchitecture."
     }
 
-    $assetName = "llama-$($release.tag_name)-bin-win-cpu-$assetArchitecture.zip"
-    $asset = $release.assets | Where-Object name -eq $assetName | Select-Object -First 1
-    $archive = Join-Path $installDir $assetName
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
-    Expand-Archive -LiteralPath $archive -DestinationPath $runtimeDir -Force
-    Remove-Item -LiteralPath $archive -Force
+    if ($needsCpuRuntime) {
+        $cpuAssetName = "llama-$($release.tag_name)-bin-win-cpu-$assetArchitecture.zip"
+        $cpuAsset = $release.assets | Where-Object name -eq $cpuAssetName | Select-Object -First 1
+        $cpuArchive = Join-Path $runtimeRoot $cpuAssetName
+        try {
+            Invoke-WebRequest -Uri $cpuAsset.browser_download_url -OutFile $cpuArchive
+            Expand-Archive -LiteralPath $cpuArchive -DestinationPath $runtimeDir -Force
+        } finally {
+            if (Test-Path $cpuArchive) {
+                Remove-Item -LiteralPath $cpuArchive -Force
+            }
+        }
+    }
+
+    if ($needsGpuRuntime) {
+        $gpuAssetName = "llama-$($release.tag_name)-bin-win-cuda-12.4-x64.zip"
+        $gpuAsset = $release.assets | Where-Object name -eq $gpuAssetName | Select-Object -First 1
+        $gpuArchive = Join-Path $runtimeRoot $gpuAssetName
+        try {
+            Write-Host "Downloading CUDA-enabled llama.cpp runtime for the detected NVIDIA GPU..."
+            Invoke-WebRequest -Uri $gpuAsset.browser_download_url -OutFile $gpuArchive
+            Expand-Archive -LiteralPath $gpuArchive -DestinationPath $gpuRuntimeDir -Force
+        } finally {
+            if (Test-Path $gpuArchive) {
+                Remove-Item -LiteralPath $gpuArchive -Force
+            }
+        }
+    }
 }
 
 if (-not (Test-Path $modelPath -PathType Leaf)) {
@@ -65,11 +122,24 @@ if (-not (Test-Path $modelPath -PathType Leaf)) {
     }
 }
 
+$gpuServerPath = if (Test-Path $defaultGpuServerPath -PathType Leaf) {
+    $defaultGpuServerPath
+} else {
+    $null
+}
+
 [Environment]::SetEnvironmentVariable("QWEN3_MODEL", $modelPath, "User")
 [Environment]::SetEnvironmentVariable("LLAMA_SERVER_PATH", $serverPath, "User")
+[Environment]::SetEnvironmentVariable("LLAMA_SERVER_GPU_PATH", $gpuServerPath, "User")
 $env:QWEN3_MODEL = $modelPath
 $env:LLAMA_SERVER_PATH = $serverPath
+$env:LLAMA_SERVER_GPU_PATH = $gpuServerPath
 
 Write-Host "Qwen model: $modelPath"
-Write-Host "llama.cpp server: $serverPath"
+Write-Host "CPU fallback server: $serverPath"
+if ($gpuServerPath) {
+    Write-Host "Preferred GPU server: $gpuServerPath"
+} else {
+    Write-Host "No CUDA llama-server configured; translations will use the CPU fallback."
+}
 Write-Host "Open a new terminal for the user environment variables to take effect."
