@@ -1,4 +1,6 @@
 import argparse
+import json
+import os
 import shutil
 import subprocess
 import sys
@@ -64,18 +66,71 @@ def main():
             str(args.workers),
             "--rapidocr-workers",
             str(args.workers),
+            "--tag",
+            "ocr",
+            "--keep-temp-files",
             "--force",
             str(labeled),
         ]
-        subprocess.run(command, cwd=temp, check=True)
+        env = os.environ.copy()
+        env["TEMP"] = str(temp)
+        env["TMP"] = str(temp)
+        subprocess.run(command, cwd=temp, env=env, check=True)
 
         generated = next(temp.rglob("*.srt"), None)
         if not generated:
             raise SystemExit("PGSrip completed without generating an SRT file.")
+
+        raw_cues_path = next(temp.rglob("ocr.json"), None)
+        cues_path = next(temp.rglob("cues.json"), None)
+        if not raw_cues_path or not cues_path:
+            raise SystemExit("PGSrip completed without writing its cue-count diagnostics.")
+
+        raw_data = json.loads(raw_cues_path.read_text(encoding="utf-8"))
+        processed_data = json.loads(cues_path.read_text(encoding="utf-8"))
+        if not isinstance(raw_data, dict) or not isinstance(processed_data, dict):
+            raise SystemExit("PGSrip returned invalid cue-count diagnostics.")
+        raw_cues = raw_data.get("cues")
+        cues = processed_data.get("cues")
+        if not isinstance(raw_cues, list) or not isinstance(cues, list):
+            raise SystemExit("PGSrip returned invalid cue-count diagnostics.")
+        if len(raw_cues) != len(cues):
+            raise SystemExit(
+                f"Subtitle cue count changed during post-processing "
+                f"({len(raw_cues)} before, {len(cues)} after)."
+            )
+        if not cues:
+            raise SystemExit("PGSrip found no subtitle image cues.")
+
+        blocks = []
+        unreadable = 0
+        for index, cue in enumerate(cues, start=1):
+            if not isinstance(cue, dict):
+                raise SystemExit("PGSrip returned an invalid subtitle cue.")
+            start, end = cue.get("start"), cue.get("end")
+            text = cue.get("text")
+            if not isinstance(start, str) or not isinstance(end, str):
+                raise SystemExit("PGSrip returned a cue without valid timestamps.")
+            if not isinstance(text, str) or not text.strip():
+                text = "[OCR FAILED]"
+                unreadable += 1
+            blocks.append(f"{index}\r\n{start} --> {end}\r\n{text}")
+
+        rendered = "\r\n\r\n".join(blocks) + "\r\n"
+        if sum("-->" in line for line in rendered.splitlines()) != len(cues):
+            raise SystemExit("Generated SRT cue count does not match the PGS image cue count.")
+
         output.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(generated), str(output))
+        with output.open("w", encoding="utf-8", newline="") as srt_file:
+            srt_file.write(rendered)
 
     print(output)
+    if unreadable:
+        print(
+            f"Warning: OCR could not read {unreadable} of {len(cues)} subtitle cues; "
+            "those cues were retained as [OCR FAILED].",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":

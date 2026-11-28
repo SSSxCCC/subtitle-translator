@@ -4,13 +4,11 @@
 
 PGS (`.sup`) is an image-based subtitle format. Text extraction requires OCR.
 
-Use PGSrip and RapidOCR for most SUP files:
+Use RapidOCR as the default. Tesseract can be used as an independent cross-check, but neither engine is universally more accurate.
 
 This Skill currently supports Windows only. Run `scripts/setup.ps1` in PowerShell to create separate OCR and translation virtual environments so NumPy version differences do not interfere.
 
 On the first translation for a language pair, the translation environment downloads and installs the matching Argos model package. Internet access is required for this first-time setup; later translations use the installed offline model.
-
-PGSrip can also use Tesseract, but RapidOCR is the more reliable default for English and other supported scripts.
 
 ## Language Handling
 
@@ -30,8 +28,10 @@ Do not pass `--language en` to the original raw SUP while the filename reports `
 ## OCR Command
 
 ```powershell
-python -m pgsrip rip --language en --engine rapidocr --rapidocr-model medium --workers 4 --rapidocr-workers 4 --force FILE.eng.sup
+python -m pgsrip rip --language en --engine rapidocr --rapidocr-model medium --workers 4 --rapidocr-workers 4 --tag ocr --force FILE.eng.sup
 ```
+
+Do not use Cleanit's default `default` tag for source OCR: it includes `no-sdh` and `tidy` rules that remove sound-description and short-interjection cues. The `ocr_sup.py` wrapper uses only OCR normalization rules, checks PGSrip's pre/post-processing cue counts, and keeps unreadable cues as `[OCR FAILED]` instead of silently dropping them.
 
 For six-core/twelve-thread systems, the safest parallel profile is:
 
@@ -70,6 +70,7 @@ Keep source and target text together inside the same cue.
 Check:
 
 - A cue count greater than zero.
+- The OCR wrapper preserves the number of subtitle image cues; unreadable cues are explicitly marked `[OCR FAILED]`.
 - The final file starts with cue `1`.
 - Timecodes were not altered.
 - The output is UTF-8.
