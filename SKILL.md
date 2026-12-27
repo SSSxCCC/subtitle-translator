@@ -7,22 +7,20 @@ description: Translate subtitles between languages and formats, including PGS/SU
 
 Use this skill for text subtitle translation and PGS/SUP OCR-to-translation workflows.
 
+Translation is performed by the Copilot agent itself, in durable batches written to disk. There is no separate local translation model. Helper scripts handle OCR, QA, source repair, and bilingual merging.
+
 ## Workflow
 
 1. Automatically prepare the Windows environment before processing:
-   - Resolve the installed skill directory and verify this is Windows with Python available. If Windows or Python is missing, stop and report what is required.
-   - Resolve the installed skill directory as `$skillRoot`. If `.venv-ocr\Scripts\python.exe` or `.venv-translate\Scripts\python.exe` under `$skillRoot` is missing, run `& "$skillRoot\scripts\setup.ps1"`.
-   - Keep Python environments in `$skillRoot\.venv-ocr` and `$skillRoot\.venv-translate`; model and runtime assets belong under `$skillRoot\assets`, with pip and Hugging Face caches under `$skillRoot\.cache`.
-   - Set `$modelPath` to `$skillRoot\assets\models\qwen3-8b\Qwen3-8B-Q4_K_M.gguf`, `$cpuServerPath` to `$skillRoot\assets\runtimes\llama-cpu\llama-server.exe`, and `$gpuServerPath` to `$skillRoot\assets\runtimes\llama-cuda\llama-server.exe` when that GPU runtime exists. Do not reuse model or runtime paths outside the skill directory; the translator defaults to these skill-local paths even when the parent CLI process has stale environment variables.
-   - If the model, CPU runtime, or CUDA runtime is missing, run `& "$skillRoot\scripts\install_qwen.ps1"` and wait for it to finish. The installer detects NVIDIA GPUs through the installed driver; on Windows x64, it downloads the CUDA-enabled llama.cpp runtime into the skill directory when an NVIDIA GPU is present. The packaged runtime includes the CUDA libraries, so the CUDA Toolkit does not need to be installed separately. An NVIDIA driver is still required. Without a detectable NVIDIA GPU, the installer skips the CUDA download and uses the CPU runtime.
-   - For Qwen translation, pass the resolved model and runtime paths explicitly to avoid relying on environment-variable refresh in an already-running Copilot process:
-     `--model "$modelPath" --llama-server "$cpuServerPath"` and, when configured, `--gpu-llama-server "$gpuServerPath"`.
-   - The translator checks that the preferred runtime exposes a CUDA device, uses GPU offload when available, and reports a CPU fallback if the GPU runtime/device is unavailable or GPU startup fails. Never force GPU offload on a CPU-only runtime.
-   - Do not repeat setup when the environments and model already exist.
+   - Resolve the installed skill directory as `$skillRoot`. If Windows or Python is missing, stop and report what is required.
+   - If `.venv-ocr\Scripts\python.exe` or `.venv-translate\Scripts\python.exe` under `$skillRoot` is missing, run `& "$skillRoot\scripts\setup.ps1"`. Do not repeat setup when the environments already exist.
+   - Resolve interpreters once and use them explicitly for every script call: `$ocrPython = "$skillRoot\.venv-ocr\Scripts\python.exe"` (pgsrip/OCR) and `$utilPython = "$skillRoot\.venv-translate\Scripts\python.exe"` (pysrt-based QA, repair, and bilingual scripts). Never rely on bare `python` having these packages.
+   - Keep Python environments under `$skillRoot\.venv-*` and pip cache under `$skillRoot\.cache`.
 
 2. Inspect the input:
-   - `.srt`, `.ass`, `.ssa`, `.vtt`, `.sub`, `.mpl2`: use `scripts/subtitle_translate.py`.
-   - `.sup`: use `scripts/ocr_sup.py`, then translate the generated SRT.
+   - `.srt`, `.ass`, `.ssa`, `.vtt`, `.sub`, `.mpl2`: the agent translates the text directly (step 5).
+   - `.sup`: run `& $ocrPython "$skillRoot\scripts\ocr_sup.py" INPUT OUTPUT_OR_DIRECTORY --language LANG`, then translate the generated SRT with the same batch workflow.
+   - Encoding: if the source is not UTF-8 (garbled when read), convert it to a UTF-8 working copy first, e.g. `& $utilPython -c "import sys; open(sys.argv[1],'w',encoding='utf-8').write(open(sys.argv[2],encoding='gbk').read())" WORKING.srt SOURCE.srt`, and translate the working copy.
    - Batch input: process files in sorted order and show one concise result summary.
 
 3. Ask or infer these values:
@@ -31,45 +29,50 @@ Use this skill for text subtitle translation and PGS/SUP OCR-to-translation work
    - Output format, if explicitly requested.
    - Bilingual? Default to translated-only unless the user asks for dual language.
 
-4. Run the smallest script needed:
-   - Setup Windows dependencies if the preflight found them missing: `& "$skillRoot\scripts\setup.ps1"`
-   - Install the local Qwen model/runtime if the preflight found them missing: `& "$skillRoot\scripts\install_qwen.ps1"`
-   - Translate text subtitles with local Qwen: `python "$skillRoot\scripts\subtitle_translate.py" INPUT OUTPUT --source en --target zh`
-   - Pass `--model`, `--llama-server` (CPU fallback), and `--gpu-llama-server` (preferred CUDA runtime), or rely on their configured environment variables.
-   - OCR a SUP: `python "$skillRoot\scripts\ocr_sup.py" INPUT OUTPUT_OR_DIRECTORY --language en`
-   - Translate SUP directly:
-     `python "$skillRoot\scripts\translate_sup.py" INPUT OUTPUT_OR_DIRECTORY --source en --target zh`
+4. Prepare durable translation state before the first batch (this makes the work resumable across context compaction or interruptions):
+   - Create a project glossary file `<output>.glossary.md` next to the output. Scan the source (or its first batches) for recurring names, places, organizations, brands, acronyms, and idioms; record each with category, chosen target rendering, and a short context note. Mark uncertain entries as unresolved.
+   - Create a parts directory `<output>.parts\`. Each completed batch is written there as `NNN.srt` (zero-padded, in source order). The set of existing part files is the progress record: translation resumes at the first missing part.
 
-5. For multilingual or unknown SUP language tags, prefer the SUP filename language token (`eng`, `en`, `zh`, `jpn`) or ask. Never assume `und` means English.
+5. Translate in batches (agent-driven, required for every subtitle file):
+   - Read `$skillRoot\TRANSLATION_GUIDANCE.md` before the first batch of the session, and re-read it plus the glossary file after any context compaction.
+   - Batch size: 150–250 cues per batch. Read that range of source cues, translate every cue, and immediately write the batch to `<output>.parts\NNN.srt` before starting the next batch. Never keep more than one untranslated batch only in context.
+   - Preserve cue indices and timestamps exactly as in the source; translate only the text lines. Keep multi-line cue structure.
+   - After each batch, append any newly confirmed terms to the glossary file.
+   - If interrupted or compacted: list the parts directory, re-read `TRANSLATION_GUIDANCE.md` and the glossary, and continue from the first missing part.
+   - When all parts are done, concatenate them in order into the final output file as UTF-8, e.g. `Get-ChildItem "$output.parts\*.srt" | Sort-Object Name | Get-Content -Raw | Set-Content -Encoding utf8 OUTPUT.srt`, then verify the cue count matches the source.
 
-6. Verify:
-   - Output file count and cue/event count.
+6. Bilingual output (only when requested): after the translated-only file is complete and cue counts match, run:
+   `& $utilPython "$skillRoot\scripts\bilingual_merge.py" SOURCE.srt TRANSLATED.srt OUTPUT_BILINGUAL.srt`
+   This places target text first and source text second, preserving source timestamps.
+
+7. For multilingual or unknown SUP language tags, prefer the SUP filename language token (`eng`, `en`, `zh`, `jpn`) or ask. Never assume `und` means English.
+
+8. Verify:
+   - Output file count and cue/event count match the source.
    - Timestamps are unchanged.
    - Output encoding is UTF-8.
    - Bilingual output places target text first and source text second.
-   - If GPU inference is unavailable, the same Qwen model may fall back to the configured CPU llama-server and must report that fallback. If both runtimes fail, report the error; never switch to a different translation engine.
 
-7. Final check-and-correction pass (required):
-   - Run `python "$skillRoot\scripts\subtitle_qa.py" SOURCE.srt OUTPUT.srt --target TARGET --json OUTPUT.qa.json`.
-   - Review every finding, especially replacement characters (`�`), private-use OCR glyphs, source text not preserved, English residue, and missing target-script characters.
+9. Final check-and-correction pass (required):
+   - Run `& $utilPython "$skillRoot\scripts\subtitle_qa.py" SOURCE.srt OUTPUT.srt --target TARGET --json OUTPUT.qa.json`.
+   - Review every finding, especially replacement characters, private-use OCR glyphs, source text not preserved, English residue, and missing target-script characters.
    - QA is heuristic: manually spot-check meaning, idioms, names, negation, and speaker intent even when it reports zero findings.
-   - Correct OCR/source transcription with `python "$skillRoot\scripts\repair_subtitles.py" SOURCE.srt OUTPUT.srt --corrections corrections.json`; the JSON maps 1-based cue numbers to reviewed source text. For translation-only issues, regenerate the affected cue from the corrected source.
+   - Correct OCR/source transcription with `& $utilPython "$skillRoot\scripts\repair_subtitles.py" SOURCE.srt OUTPUT.srt --corrections corrections.json`; the JSON maps 1-based cue numbers to reviewed source text. For translation-only issues, re-translate the affected cues from the corrected source.
    - Run QA again. Do not claim the subtitle is clean while findings remain; report unresolved items and preserve the QA report.
 
-For SUP-specific implementation details, limitations, and parallel OCR settings, read `SUP_GUIDE.md`.
-
-8. Full cue-by-cue semantic proofreading (required before delivery):
+10. Full cue-by-cue semantic proofreading (required before delivery):
    - Compare every translated cue against its source cue; QA findings and spot checks are not a substitute for reviewing the full subtitle.
-   - Read `$skillRoot\TRANSLATION_GUIDANCE.md` and apply its semantic rules and regression examples to every cue. Qwen loads this same file automatically for Simplified Chinese first-pass translation; keep shared rules and examples there rather than duplicating them in this skill or the Python prompt.
-   - When adding or correcting a semantic rule, update `TRANSLATION_GUIDANCE.md` so both first-pass translation and final review stay aligned. Use neighboring cues and scene context to resolve ambiguity; flag unresolved meaning rather than guessing.
-   - Correct each confirmed translation error in the target-language text while preserving the source text, cue numbering, timestamps, and bilingual order. For OCR/source errors, correct the source separately and regenerate its translation.
+   - Apply the semantic rules and regression examples in `TRANSLATION_GUIDANCE.md` to every cue. Keep shared rules and examples there rather than duplicating them elsewhere.
+   - When adding or correcting a semantic rule, update `TRANSLATION_GUIDANCE.md` so first-pass translation and final review stay aligned. Use neighboring cues and scene context to resolve ambiguity; flag unresolved meaning rather than guessing.
+   - Correct each confirmed translation error while preserving cue numbering, timestamps, and bilingual order. For OCR/source errors, correct the source separately and re-translate the affected cues.
    - Re-read every corrected cue against its source, rerun subtitle QA, and recheck cue counts, timestamps, UTF-8 encoding, and bilingual order.
    - Do not claim a full review if every cue was not checked. Report any unreviewed sections or unresolved ambiguities clearly.
 
-9. Project-specific terminology and review tracking:
-   - Maintain a temporary glossary for each film or series project, not a universal glossary. A single glossary may cover multiple episodes of the same series when usage is confirmed.
-   - Record the source term, category (name, organization, brand, acronym, idiom, etc.), preferred target rendering or intentional source-language form, and a short context note. Mark uncertain entries as unresolved instead of guessing.
+11. Project-specific terminology and review tracking:
+   - The glossary from step 4 is per film or series, not universal. A single glossary may cover multiple episodes of the same series when usage is confirmed. Persist it to the glossary file, not just context.
    - Build the glossary from recurring source terms and QA findings. Check neighboring cues before deciding whether Latin text is a proper name/acronym to retain or ordinary English that needs translation. Record abbreviations with their expansion and contextual translation.
    - Apply confirmed glossary choices consistently, while allowing context-specific exceptions. Do not treat every QA English-residue warning as an error or dismiss it as a proper name without checking.
-   - Perform the full semantic review in manageable cue ranges. Track completed cue ranges and unresolved items so the review covers every cue without relying on memory or sampling.
+   - Perform the full semantic review in manageable cue ranges. Track completed cue ranges and unresolved items in the glossary/progress notes so the review covers every cue without relying on memory or sampling.
    - Classify each QA finding as a confirmed translation issue (including an ordinary word mistaken for a name), intentional name/brand/acronym, source/OCR issue, or technical issue. Correct confirmed issues, preserve justified terminology exceptions in the project glossary, then rerun QA and report remaining unresolved items.
+
+For SUP-specific implementation details, limitations, and parallel OCR settings, read `SUP_GUIDE.md`.

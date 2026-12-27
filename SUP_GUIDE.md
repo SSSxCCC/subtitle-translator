@@ -41,20 +41,15 @@ Reduce worker count if memory pressure occurs.
 
 ## Translation
 
-Use local Qwen. It sends adjacent cue batches for context while keeping cue IDs and timestamps outside the model. When a CUDA-enabled runtime and device are available, it offloads inference to the GPU; otherwise it explicitly falls back to CPU.
-
-Install missing runtimes and the Qwen model on Windows:
+The Copilot agent translates the OCR'd SRT directly, in durable batches of 150–250 cues written to `<output>.parts\` as soon as each batch is translated (see SKILL.md step 5). Cue indices and timestamps are preserved from the OCR'd SRT; only text lines are translated. A project glossary file and `TRANSLATION_GUIDANCE.md` keep terminology consistent across batches and context compaction.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install_qwen.ps1
-python scripts/subtitle_translate.py input.en.srt output.zh.srt --source en --target zh
+# 1. OCR the SUP to SRT
+& "$skillRoot\.venv-ocr\Scripts\python.exe" "$skillRoot\scripts\ocr_sup.py" input.eng.sup output_dir --language en
+# 2. The agent translates output_dir\input.en.srt in batches, then concatenates the parts into output.zh.srt
 ```
 
-The installer stores the model and CPU fallback under the skill's `assets` directory. When the installed NVIDIA driver reports a GPU on Windows x64, it also downloads the CUDA-enabled runtime there; the CUDA libraries are bundled, but the NVIDIA driver is required. Python wheels and Hugging Face cache files go under `.cache`; the OCR models stay within `.venv-ocr`. Runtime environment variables are set to these skill-local paths.
-
-For bilingual output, add `--bilingual`.
-
-For bilingual subtitles:
+For bilingual subtitles, run `scripts\bilingual_merge.py` on the source and translated SRT after translation completes. The merged format is:
 
 ```text
 中文字幕

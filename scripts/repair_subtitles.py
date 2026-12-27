@@ -1,8 +1,6 @@
 import argparse
 import json
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pysrt
@@ -10,12 +8,11 @@ import pysrt
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Apply reviewed source-text corrections and regenerate a bilingual SRT."
+        description="Apply reviewed source-text corrections and write a corrected source SRT. "
+        "Re-translate the corrected cues afterwards."
     )
     parser.add_argument("source")
-    parser.add_argument("output")
-    parser.add_argument("--source-language", default="en")
-    parser.add_argument("--target-language", default="zh")
+    parser.add_argument("output", help="Path for the corrected source SRT")
     parser.add_argument(
         "--corrections",
         help='UTF-8 JSON object mapping 1-based cue numbers to corrected source text.',
@@ -27,6 +24,7 @@ def main():
     output_path.parent.mkdir(parents=True, exist_ok=True)
     subtitles = pysrt.open(str(source_path), encoding="utf-8")
 
+    corrected_cues = []
     if args.corrections:
         corrections = json.loads(Path(args.corrections).read_text(encoding="utf-8"))
         for cue_number, corrected_text in corrections.items():
@@ -34,24 +32,17 @@ def main():
             if index < 0 or index >= len(subtitles):
                 raise ValueError(f"Correction cue number out of range: {cue_number}")
             subtitles[index].text = str(corrected_text)
+            corrected_cues.append(int(cue_number))
 
-    with tempfile.TemporaryDirectory(prefix="subtitle-repair-") as temp_dir:
-        corrected_source = Path(temp_dir) / "corrected-source.srt"
-        subtitles.save(str(corrected_source), encoding="utf-8")
-        command = [
-            sys.executable,
-            str(Path(__file__).with_name("subtitle_translate.py")),
-            str(corrected_source),
-            str(output_path),
-            "--source",
-            args.source_language,
-            "--target",
-            args.target_language,
-            "--bilingual",
-        ]
-        subprocess.run(command, check=True)
-
+    subtitles.save(str(output_path), encoding="utf-8")
     print(output_path)
+    if corrected_cues:
+        print(
+            "Corrected cues: "
+            + ", ".join(str(n) for n in sorted(corrected_cues))
+            + " — re-translate these cues and regenerate bilingual output if needed.",
+            file=sys.stderr,
+        )
 
 
 if __name__ == "__main__":
