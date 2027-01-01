@@ -41,7 +41,7 @@ Reduce worker count if memory pressure occurs.
 
 ## Translation
 
-The Copilot agent translates the OCR'd SRT directly, in durable batches of 150–250 cues written to `<output>.parts\` as soon as each batch is translated (see SKILL.md step 5). Cue indices and timestamps are preserved from the OCR'd SRT; only text lines are translated. A project glossary file and `TRANSLATION_GUIDANCE.md` keep terminology consistent across batches and context compaction.
+The agent translates the OCR'd SRT directly, in durable batches of 150–250 cues written to `<output>.parts\` as soon as each batch is translated (see SKILL.md step 5). Cue indices and timestamps are preserved from the OCR'd SRT; only text lines are translated. A project glossary file and `TRANSLATION_GUIDANCE.md` keep terminology consistent across batches and context compaction.
 
 ```powershell
 # 1. OCR the SUP to SRT

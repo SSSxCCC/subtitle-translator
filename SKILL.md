@@ -7,7 +7,7 @@ description: Translate subtitles between languages and formats, including PGS/SU
 
 Use this skill for text subtitle translation and PGS/SUP OCR-to-translation workflows.
 
-Translation is performed by the Copilot agent itself, in durable batches written to disk. There is no separate local translation model. Helper scripts handle OCR, QA, source repair, bilingual merging, and delivery verification.
+Translation is performed by the agent itself, in durable batches written to disk. There is no separate local translation model. Helper scripts handle OCR, QA, source repair, bilingual merging, and delivery verification.
 
 Context does not survive compaction; files on disk do. Every goal, decision, conclusion, and deliverable must be persisted to disk (task state file, glossary, parts) so work can resume exactly where it left off.
 
